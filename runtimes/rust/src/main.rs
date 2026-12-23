@@ -1,15 +1,6 @@
-//! Entrypoint for testing your NBT library
-use std::path::Path;
+#![doc = include_str!("../README.md")]
 
-type NbtOutput = !;
-
-fn parse_nbt(file: &Path) -> NbtOutput {
-    unimplemented!("Write your function to load {file:?} as uncompressed NBT here!")
-}
-
-fn parse_snbt(file: &Path) -> NbtOutput {
-    unimplemented!("Write your function to load {file:?} as UTF-8 SNBT here!")
-}
+mod harness;
 
 fn main() {
     todo!()
