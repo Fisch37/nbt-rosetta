@@ -1,4 +1,4 @@
-mod testing;
+mod scoring;
 
 fn main() {
     println!("Hello, world!");

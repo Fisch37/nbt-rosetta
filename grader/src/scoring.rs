@@ -1,3 +1,5 @@
+#![doc = include_str!("../../runtime-specification.md")]
+
 use std::{collections::HashMap, ops::BitOr};
 
 use strum::{EnumCount, VariantArray};
