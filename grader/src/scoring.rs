@@ -2,9 +2,12 @@
 
 use std::{collections::HashMap, ops::BitOr};
 
+use serde::{Deserialize, Serialize, de::Visitor};
 use strum::{EnumCount, VariantArray};
 
 #[derive(Clone, Copy, Debug)]
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Grade {
     Fail,
     Pass,
@@ -28,25 +31,12 @@ impl BitOr for Grade {
 
 #[repr(usize)]
 #[derive(Clone, Copy, Debug, EnumCount, VariantArray)]
+#[derive(PartialEq, Eq, Hash)]
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum TestCriterium {
-    /// Whether the library can read a (canonical) NBT file
-    /// and produce exactly that file as output.
-    /// This should only pass if the output is **an exact byte match**.
     NbtRoundtrip,
-    /// Whether the library produces SNBT that matches the canonical SNBT format.
-    /// An SNBT string is canonical if it matches the output produced by
-    /// Minecraft: Java Edition (on the given version), ignoring whitespace
-    /// and without shortening any outputs.
-    /// (c. [Test: Long Arrays](../../tests/long_arrays))
     SnbtCanonical,
-    /// Whether the library produces valid SNBT, that is SNBT
-    /// which is gramatically correct and equivalent to the input.
-    ///
-    /// TODO: What is the best way to test this?
-    ///  Since SNBT is ambiguous this could be tested via Roundtrip
-    ///  for each library. In which case this should be renamed to roundtrip.
-    ///  Alternately we could produce a REGEX for each SNBT that defines
-    ///  the language of all semantically identical SNBT outputs.
     SnbtOutputValid,
     NbtSnbtMatch,
 }
@@ -94,6 +84,32 @@ impl BitOr for IndividualScore {
             output.mark_criterium(criterium, grade);
         }
         output
+    }
+}
+impl<'de> Deserialize<'de> for IndividualScore {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+        where D: serde::Deserializer<'de> 
+    {
+        struct ScoreVisitor;
+        impl<'de> Visitor<'de> for ScoreVisitor {
+            type Value = IndividualScore;
+        
+            fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+                formatter.write_str("a map of test criteria to grades")
+            }
+
+            fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+            where
+                A: serde::de::MapAccess<'de>,
+            {
+                let mut score = IndividualScore::default();
+                while let Some((criterium, grade)) = map.next_entry()? {
+                    score.mark_criterium(criterium, grade);
+                }
+                Ok(score)
+            }
+        }
+        deserializer.deserialize_map(ScoreVisitor)
     }
 }
 

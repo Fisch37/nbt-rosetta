@@ -18,8 +18,10 @@ All messages are encoded as unterminated JSON with the following framing structu
     "recipient"?: <runtime/grader name>,
     "subject_id"?: <string. the id of the test subject this message is applicable to if any>,
     "created_time"?: <the local time of message creation in HH:MM:SS format>,
-    "type": <the type id of the message>,
-    "message": <the contents of the message. depending on the message type>
+    "content": {
+      "type": <string>,
+      "payload": <dependent on the message type>
+    }
 }
 ```
 _fields marked with `?` may be omitted_
@@ -36,14 +38,16 @@ case, but required for the message type.
 Runtimes should send test results once for each completed test.
 ```json
 {
-    "type": "test_result",
     "subject_id": <string>,
     "message": {
-        "test_id": <string>,
-        "results": {
-            <version id string>: {
-                <criterium string>: <grade string>
-            }
+        "type": "test_result",
+        "payload": {
+          "test_id": <string>,
+          "results": {
+              <version id string>: {
+                  <criterium string>: <grade string>
+              }
+          }
         }
     }
 }
@@ -64,7 +68,7 @@ The following criteria exist:
   An SNBT string is canonical if it matches the output produced by
   Minecraft: Java Edition (on the given version), ignoring whitespace
   and without shortening any outputs.
-  (c. [Test: Long Arrays](../../tests/long_arrays))
+  (c. [Test: Long Arrays](tests/long_arrays))
 - SNBT Output Valid (`snbt_output_valid`):
   Whether the library produces valid SNBT, that is SNBT
   which is gramatically correct and equivalent to the input.

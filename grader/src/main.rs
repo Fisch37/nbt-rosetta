@@ -1,3 +1,4 @@
+mod communication;
 mod scoring;
 
 fn main() {
