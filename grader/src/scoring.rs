@@ -2,12 +2,9 @@
 
 use std::{collections::HashMap, ops::BitOr};
 
-use serde::{Deserialize, Serialize, de::Visitor};
 use strum::{EnumCount, VariantArray};
 
 #[derive(Clone, Copy, Debug)]
-#[derive(Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
 pub enum Grade {
     Fail,
     Pass,
@@ -32,8 +29,6 @@ impl BitOr for Grade {
 #[repr(usize)]
 #[derive(Clone, Copy, Debug, EnumCount, VariantArray)]
 #[derive(PartialEq, Eq, Hash)]
-#[derive(Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
 pub enum TestCriterium {
     NbtRoundtrip,
     SnbtCanonical,
@@ -84,32 +79,6 @@ impl BitOr for IndividualScore {
             output.mark_criterium(criterium, grade);
         }
         output
-    }
-}
-impl<'de> Deserialize<'de> for IndividualScore {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-        where D: serde::Deserializer<'de> 
-    {
-        struct ScoreVisitor;
-        impl<'de> Visitor<'de> for ScoreVisitor {
-            type Value = IndividualScore;
-        
-            fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
-                formatter.write_str("a map of test criteria to grades")
-            }
-
-            fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
-            where
-                A: serde::de::MapAccess<'de>,
-            {
-                let mut score = IndividualScore::default();
-                while let Some((criterium, grade)) = map.next_entry()? {
-                    score.mark_criterium(criterium, grade);
-                }
-                Ok(score)
-            }
-        }
-        deserializer.deserialize_map(ScoreVisitor)
     }
 }
 
