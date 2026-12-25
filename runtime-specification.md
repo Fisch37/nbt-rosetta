@@ -11,47 +11,12 @@ The grader and runtimes communicate over their standard output / standard input 
 For this reason any debug messages sent by the runtimes must be on the standard error
 channel.
 
-All messages are encoded as unterminated JSON with the following framing structure:
-```json
-{
-    "author": <runtime/grader name. should be unique across all types of programs>,
-    "recipient"?: <runtime/grader name>,
-    "subject_id"?: <string. the id of the test subject this message is applicable to if any>,
-    "created_time"?: <the local time of message creation in HH:MM:SS format>,
-    "content": {
-      "type": <string>,
-      "payload": <dependent on the message type>
-    }
-}
-```
-_fields marked with `?` may be omitted_
-
-Messages with a type unknown to the program should be logged to standard error and
-then ignored. This behaviour should always occur, even if a similar or identical
-message has already been received.
-
-In the following definitions all previously defined fields except `type`
-and `message` will be omitted, unless they are optional in the general
-case, but required for the message type.
-
-### Test Results
-Runtimes should send test results once for each completed test.
-```json
-{
-    "subject_id": <string>,
-    "message": {
-        "type": "test_result",
-        "payload": {
-          "test_id": <string>,
-          "results": {
-              <version id string>: {
-                  <criterium string>: <grade string>
-              }
-          }
-        }
-    }
-}
-```
+A single execution of a runtime runs a single test on a single library.
+It must then grade the library on all of the criteria listed below.
+The result should be written to the standard output in the format of
+`<criterium>=<grade>` separated by commas.
+The output should not include any whitespace except for at the end,
+where any number of whitespace characters are allowed.
 
 ### Criteria
 Criteria are the aspects of a single test. In the course of a test all

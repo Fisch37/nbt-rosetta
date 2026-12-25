@@ -1,13 +1,21 @@
 #![doc = include_str!("../../runtime-specification.md")]
 
-use std::{collections::HashMap, ops::BitOr};
+use std::{collections::HashMap, ops::{BitAnd, BitOr}};
 
-use strum::{EnumCount, VariantArray};
+use derive_more::Display;
+use itertools::Itertools;
+use strum::{EnumCount, EnumString, VariantArray};
 
-#[derive(Clone, Copy, Debug)]
+use crate::SmartStringEager;
+
+#[derive(Clone, Copy, Debug, Display, EnumString)]
+#[strum(serialize_all = "snake_case")]
 pub enum Grade {
+    #[display("fail")]
     Fail,
+    #[display("pass")]
     Pass,
+    #[display("requirements not supported")]
     NotSupported,
 }
 impl BitOr for Grade {
@@ -25,14 +33,33 @@ impl BitOr for Grade {
         }
     }
 }
+impl BitAnd for Grade {
+    type Output = Grade;
+
+    fn bitand(self, rhs: Self) -> Self::Output {
+        use Grade::*;
+        match (self, rhs) {
+            (Pass, Pass) => Pass,
+            (NotSupported, _) => NotSupported,
+            (_, NotSupported) => NotSupported,
+            (Fail, _) => Fail,
+            (_, Fail) => Fail
+        }
+    }
+}
 
 #[repr(usize)]
-#[derive(Clone, Copy, Debug, EnumCount, VariantArray)]
+#[derive(Clone, Copy, Debug, Display, EnumCount, VariantArray, EnumString)]
 #[derive(PartialEq, Eq, Hash)]
+#[strum(serialize_all = "snake_case")]
 pub enum TestCriterium {
+    #[display("NBT matches roundtrip")]
     NbtRoundtrip,
+    #[display("SNBT is canonical")]
     SnbtCanonical,
+    #[display("SNBT Output is valid")]
     SnbtOutputValid,
+    #[display("SNBT and NBT parsing matches")]
     NbtSnbtMatch,
 }
 
@@ -81,11 +108,25 @@ impl BitOr for IndividualScore {
         output
     }
 }
+impl BitAnd for IndividualScore {
+    type Output = IndividualScore;
+
+    fn bitand(self, rhs: Self) -> Self::Output {
+        let mut output = Self::default();
+        for &criterium in TestCriterium::VARIANTS {
+            if let Some(x) = self.get_grade(criterium) && let Some(y) = rhs.get_grade(criterium) {
+                output.mark_criterium(criterium, x & y);
+            }
+        }
+        output
+    }
+}
 
 /// A version id, which may be the empty string to target the most recent version.
-pub type VersionId = String;
+pub type VersionId = SmartStringEager;
 
 /// The combined test score for all versions
+#[derive(Debug, Default)]
 pub struct TestScore {
     versions: HashMap<VersionId, IndividualScore>,
 }
@@ -97,14 +138,23 @@ impl TestScore {
             .reduce(BitOr::bitor)
             .unwrap_or_default()
     }
+
+    pub fn add_score(&mut self, version: VersionId, score: IndividualScore) {
+        if let Some(current_score) = self.versions.get(&version) {
+            panic!(
+                "Test for version {version} was executed twice! Is {current_score:?}, would have become {score:?}"
+            );
+        }
+        let _ = self.versions.insert(version, score);
+    }
 }
 
-type SubjectId = String;
-type TestId = String;
+type SubjectId = SmartStringEager;
+type TestId = SmartStringEager;
 
 /// The combined series of tests run on a single subject
 pub struct TestRun {
-    id: SubjectId,
+    pub id: SubjectId,
     tests: HashMap<TestId, TestScore>,
 }
 impl TestRun {
@@ -123,5 +173,29 @@ impl TestRun {
             panic!("Test {test} was run twice!")
         }
         let _ = self.tests.insert(test, score);
+    }
+
+    pub fn by_test(&self) -> impl IntoIterator<Item = (&TestId, &TestScore)> {
+        self.tests.iter()
+    }
+
+    pub fn by_versions(&self) -> impl IntoIterator<Item = (&VersionId, IndividualScore)> {
+        let mut arr: Vec<_> = self.tests.iter()
+        .flat_map(|(k, v)| v.versions.iter().map(move |(version, score)| (version, k, score)))
+        .collect();
+        arr.sort_by_key(|(v, _, _)| *v);
+        arr.into_iter().chunk_by(|(v, _, _)| *v)
+            .into_iter()
+            .map(|(version_id, group)| {
+                (
+                    version_id,
+                    group.map(|(_, _, score)| score)
+                        .cloned()
+                        .reduce(IndividualScore::bitand)
+                        .unwrap_or_default()
+                )
+            }).map(|k| k)
+            // TODO: Remove this damn collect and actually fix the nightmare that is chunk_by
+            .collect::<Vec<_>>()
     }
 }
