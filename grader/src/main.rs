@@ -1,16 +1,29 @@
 #![doc = include_str!("../README.md")]
 
-use std::{borrow::Cow, collections::HashMap, error::Error, ffi::OsString, process::ExitCode, sync::{Mutex, mpsc::channel}, thread};
+use std::{
+    borrow::Cow,
+    collections::HashMap,
+    error::Error,
+    ffi::OsString,
+    process::ExitCode,
+    sync::{Mutex, mpsc::channel},
+    thread,
+};
 
 use derive_more::{Display, Error};
 use rayon::prelude::*;
 
-use crate::{runtime_exec::Runtime, scoring::{TestRun, TestScore}, tests::TestGroup, utils::ParallelIteratorExtension};
+use crate::{
+    runtime_exec::Runtime,
+    scoring::{TestRun, TestScore},
+    tests::TestGroup,
+    utils::ParallelIteratorExtension,
+};
 
 mod communication;
+mod runtime_exec;
 mod scoring;
 mod tests;
-mod runtime_exec;
 mod utils;
 
 pub type SmartStringEager = smartstring::SmartString<smartstring::Compact>;
@@ -20,20 +33,21 @@ type BoxedSSError = Box<dyn std::error::Error + Send + Sync>;
 #[display("Irrecoverable error while executing runtime {runtime:?}: {cause}")]
 struct RuntimeExecutionError {
     runtime: OsString,
-    cause: BoxedSSError
+    cause: BoxedSSError,
 }
 #[derive(Debug, Display, Error)]
 #[display("Error while testing library: {library:?}: {cause}")]
 struct LibraryExecutionError {
     library: SmartStringEager,
     test: Option<(SmartStringEager, Option<OsString>)>,
-    cause: BoxedSSError
+    cause: BoxedSSError,
 }
 #[derive(Debug, Display, Error)]
 #[error(ignore)]
 struct SimpleError(Cow<'static, str>);
 impl<T> From<T> for SimpleError
-    where T: Into<Cow<'static, str>>
+where
+    T: Into<Cow<'static, str>>,
 {
     fn from(value: T) -> Self {
         value.into().into()
@@ -44,22 +58,22 @@ impl<T> From<T> for SimpleError
 /// This function issues all tests passed to it
 /// for all libraries available through the given runtime
 /// (in parallel) and collects the results.
-/// 
+///
 /// As the function itself is (currently)
 /// 120 glorious lines of code, I recommend opening a version
 /// of this docstring to the side of the actual function.
 /// That way you can refer to the explanation as the function
 /// happens.
-/// 
+///
 /// It combines these results into [`TestRun`]s,
 /// which are all test results for a single library.
-/// 
-/// 
+///
+///
 /// Since for (alleged) efficiency reasons the actual
 /// processing is not done per-library, a separate
 /// collector thread is used that receives data from
 /// the rayon-based thread pool via an mpsc [`channel`].
-/// 
+///
 /// This producer sorts the individual test results by
 /// library in a [`HashMap`]. Since a test may fail
 /// for various reasons, the map actually stores a [`Result`]
@@ -69,13 +83,13 @@ impl<T> From<T> for SimpleError
 /// These are always [`LibraryExecutionError`]s,
 /// which hold information about the library and test
 /// being run for a given error.
-/// 
+///
 /// Since data can arrive in any order and we never
 /// want to produce partial test results (see the module-
 /// level documentation), whenever an error appears,
 /// we throw away all results for the library, if there
 /// happen to have been any.
-/// 
+///
 /// ## The data gathering
 /// The data gathering is done in stages.
 /// After producing an iterator over all combinations
@@ -88,13 +102,16 @@ impl<T> From<T> for SimpleError
 /// by the maximum number of versions per test.
 fn for_each_runtime(
     runtime: &Runtime,
-    tests: &[TestGroup]
+    tests: &[TestGroup],
 ) -> Result<Vec<Result<TestRun, Vec<LibraryExecutionError>>>, RuntimeExecutionError> {
-    let libraries = runtime.list_libraries()
+    let libraries = runtime
+        .list_libraries()
         .map_err(|e| RuntimeExecutionError {
             runtime: runtime.identifier().to_owned(),
-            cause: e.into()
+            cause: e.into(),
         })?;
+
+    println!("Libraries: {}", libraries.len());
 
     let (sender, receiver) = channel::<Result<_, LibraryExecutionError>>();
     let library_count = libraries.len();
@@ -102,12 +119,8 @@ fn for_each_runtime(
         let mut map: HashMap<_, Result<TestRun, Vec<_>>> = HashMap::with_capacity(library_count);
         for test_group_result in receiver {
             let (library, result) = match test_group_result {
-                Ok((library, group_id, score)) => {
-                    (library, Ok((group_id, score)))
-                },
-                Err(e) => {
-                    (e.library.clone(), Err(e))
-                }
+                Ok((library, group_id, score)) => (library, Ok((group_id, score))),
+                Err(e) => (e.library.clone(), Err(e)),
             };
             let run = match map.get_mut(&library) {
                 Some(x) => x,
@@ -120,24 +133,18 @@ fn for_each_runtime(
                 }
             };
             match (run, result) {
-                (
-                    Ok(run),
-                    Ok((test_group, score))
-                ) => run.add_score(test_group, score),
-                (run @ Ok(_), Err(e)) => {
-                    *run = Err(vec![e])
-                },
-                (Err(previous_errors), Err(new_error)) => {
-                    previous_errors.push(new_error)
-                },
+                (Ok(run), Ok((test_group, score))) => run.add_score(test_group, score),
+                (run @ Ok(_), Err(e)) => *run = Err(vec![e]),
+                (Err(previous_errors), Err(new_error)) => previous_errors.push(new_error),
                 // Don't care about successful results if we've failed already
-                (Err(_), Ok(_)) => { }
+                (Err(_), Ok(_)) => {}
             }
         }
         map.into_values().collect()
     });
 
-    libraries.iter()
+    libraries
+        .iter()
         .flat_map(|l| tests.iter().map(move |t| (l, t)))
         .par_bridge()
         .map(|(library, test_group)| {
@@ -154,41 +161,53 @@ fn for_each_runtime(
                         |e| LibraryExecutionError {
                             library: library.clone(),
                             test: Some((test_group.group_id.clone(), Some((&version_id).into()))),
-                            cause: e.into()
+                            cause: e.into(),
                         }
                     };
                 }
-                let version_id: SmartStringEager = version_id.to_str()
-                    .ok_or_else(|| LibraryExecutionError {
+                let version_id: SmartStringEager = version_id
+                    .to_str()
+                    .ok_or_else(
+                        || LibraryExecutionError {
                             library: library.clone(),
                             test: Some((test_group.group_id.clone(), Some((&version_id).into()))),
-                            cause: SimpleError::from("Test Version ID cannot be interpreted as a utf8 string").into()
-                        }/*error_mapper!()(
-                        SimpleError::from("Test Version ID cannot be interpreted as a utf8 string")
-                    )*/)?
+                            cause: SimpleError::from(
+                                "Test Version ID cannot be interpreted as a utf8 string",
+                            )
+                            .into(),
+                        }, /*error_mapper!()(
+                               SimpleError::from("Test Version ID cannot be interpreted as a utf8 string")
+                           )*/
+                    )?
                     .into();
                 version_handles.push((
                     version_id,
-                    runtime.test_runtime(library, test)
-                        .map_err(error_mapper!())?
+                    runtime
+                        .test_runtime(library, test)
+                        .map_err(error_mapper!())?,
                 ));
             }
             // Get all the results and collect them into "score".
-            version_handles.into_iter()
+            version_handles
+                .into_iter()
                 .par_bridge()
                 .try_for_each(|(version_id, test)| {
                     macro_rules! error_mapper {
                         () => {
                             |e| LibraryExecutionError {
                                 library: library.clone(),
-                                test: Some((test_group.group_id.clone(), Some((&version_id).into()))),
-                                cause: BoxedSSError::from(e)
+                                test: Some((
+                                    test_group.group_id.clone(),
+                                    Some((&version_id).into()),
+                                )),
+                                cause: BoxedSSError::from(e),
                             }
                         };
                     }
                     // add the result of this test version to the group results.
                     let individual_score = test.result().map_err(error_mapper!())?;
-                    score.lock()
+                    score
+                        .lock()
                         .map_err(|_| error_mapper!()(SimpleError::from("Mutex is poisoned")))?
                         .add_score(version_id, individual_score);
                     Ok(())
@@ -201,15 +220,19 @@ fn for_each_runtime(
                 score.into_inner().map_err(|e| LibraryExecutionError {
                     library: library.clone(),
                     test: Some((test_group.group_id.clone(), None)),
-                    cause: e.into()
-                })?
+                    cause: e.into(),
+                })?,
             ))
-        }).for_each(|x| {
-            sender.clone().send(x)
+        })
+        .for_each(|x| {
+            sender
+                .clone()
+                .send(x)
                 .expect("Collector thread must live at least as long as the senders")
         });
     drop(sender);
-    output_processor.join()
+    output_processor
+        .join()
         .map_err(|e| std::panic::panic_any(e))
 }
 
@@ -217,7 +240,14 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
     let runtimes = Runtime::discover()?;
     let tests = TestGroup::discover()?;
 
-    runtimes.iter()
+    println!(
+        "Running {} tests across {} runtimes",
+        tests.len(),
+        runtimes.len()
+    );
+
+    runtimes
+        .iter()
         .par_bridge()
         .map(|runtime| for_each_runtime(runtime, &tests))
         .for_each_linear(|runtime_result| {
@@ -240,20 +270,23 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
                                         }
                                     }
                                 }
-                            },
+                            }
                             Err(errors) => {
                                 if errors.len() == 1 {
                                     println!("{}", errors[0])
                                 } else {
-                                    println!("Multiple errors occured while executing library {}:", errors[0].library);
+                                    println!(
+                                        "Multiple errors occured while executing library {}:",
+                                        errors[0].library
+                                    );
                                     for (i, e) in errors.iter().enumerate() {
-                                        println!("{}. {e}", i+1)
+                                        println!("{}. {e}", i + 1)
                                     }
                                 }
                             }
                         }
                     }
-                },
+                }
                 Err(e) => {
                     println!("{e}")
                 }

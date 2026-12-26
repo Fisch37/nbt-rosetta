@@ -1,8 +1,8 @@
 //! Responsible for the API to call a runtime with some task
 
 use std::ffi::OsStr;
+use std::io::{Error as IoError, Read, Result as IoResult};
 use std::path::{Path, PathBuf};
-use std::io::{Result as IoResult, Error as IoError};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::string::FromUtf8Error;
 
@@ -21,11 +21,11 @@ pub enum TestRunError {
     Io(IoError),
     Parse(ParseError),
     FromUtf8Error(FromUtf8Error),
-    Crash(#[error(ignore)] ExitStatus)
+    Crash(#[error(ignore)] ExitStatus),
 }
 
 pub struct Runtime {
-    pub executable: PathBuf
+    pub executable: PathBuf,
 }
 impl Runtime {
     pub fn discover() -> IoResult<Vec<Runtime>> {
@@ -40,7 +40,7 @@ impl Runtime {
                     let mut path = runtime_dir.path().canonicalize()?;
                     path.push(RUNTIME_EXECUTABLE_PATH);
                     path
-                }
+                },
             });
         }
         Ok(out)
@@ -48,7 +48,8 @@ impl Runtime {
 
     /// The identifier of a runtime. Should, but may not be unique.
     pub fn identifier(&self) -> &OsStr {
-        self.executable.parent()
+        self.executable
+            .parent()
             .expect("executable path must not be at root")
             .file_name()
             .expect("Runtime path must be canonical")
@@ -59,13 +60,21 @@ impl Runtime {
     }
 
     pub fn list_libraries(&self) -> Result<Vec<SmartStringEager>, TestRunError> {
-        let stdout = self.empty_command()
+        let mut command = self
+            .empty_command()
             .arg("list_libs")
-            .spawn()?
-            .wait_with_output()?
-            .stdout;
-        let stdout = String::from_utf8(stdout)?;
-        Ok(stdout.lines().map(SmartStringEager::from).collect())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let mut stdout = command.stdout.take().unwrap();
+        match command.wait()? {
+            e if !e.success() => return Err(TestRunError::Crash(e)),
+            _ => {}
+        }
+
+        let mut s = String::new();
+        stdout.read_to_string(&mut s)?;
+        Ok(s.lines().map(SmartStringEager::from).collect())
     }
 
     pub fn test_runtime(&self, library: &str, test: &Test) -> IoResult<TestHandle> {
@@ -81,19 +90,17 @@ impl Runtime {
 }
 
 pub struct TestHandle {
-    process: Child
+    process: Child,
 }
 impl TestHandle {
     fn new(process: Child) -> Self {
-        Self {
-            process
-        }
+        Self { process }
     }
 
     pub fn result(self) -> Result<IndividualScore, TestRunError> {
         let output = self.process.wait_with_output()?;
         if !output.status.success() {
-            return Err(TestRunError::Crash(output.status))
+            return Err(TestRunError::Crash(output.status));
         }
         let stdout = String::from_utf8(output.stdout)?;
         Ok(parse_test_result_output(&stdout)?)
