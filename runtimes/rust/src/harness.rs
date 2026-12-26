@@ -72,19 +72,21 @@ pub trait Harness {
         };
 
         let parsed_nbt = self.parse_nbt(nbt);
+        eprintln!("NBT parse successful: {}", parsed_nbt.is_ok());
         let nbt_parse_unsupported = parsed_nbt
             .as_ref()
             .is_err_and(|e| e.downcast_ref::<FeatureNotSupported>().is_some());
         let nbt_roundtrip = if nbt_parse_unsupported {
             "not_supported"
-        } else if parsed_nbt.as_ref().is_ok_and(|parsed_nbt| {
-            let mut buf = Vec::new();
-            self.serialise_nbt(&mut buf, parsed_nbt)
-                .is_ok_and(|_| buf == nbt)
-        }) {
-            "pass"
         } else {
-            "fail"
+            match parsed_nbt.as_ref().ok().as_ref().and_then(|parsed_nbt| {
+                let mut buf = Vec::new();
+                self.serialise_nbt(&mut buf, parsed_nbt).ok()?;
+                Some(buf)
+            }) {
+                Some(buf) if nbt == buf => "pass",
+                _ => "fail",
+            }
         };
 
         let nbt_snbt_match = if snbt_parse_unsupported || nbt_parse_unsupported {

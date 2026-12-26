@@ -70,27 +70,25 @@ impl<'a> Harness for Nbt2Harness<'a> {
     }
 
     fn parse_nbt(&mut self, input: &[u8]) -> Result<Self::NbtOutput> {
-        // nbt2::nbt::parsers::root_compound_parser(self.nbt_decode_options)
-        //     .map(|(k, v)| {
-        //         CowTag::Owned(OwnedTag::Compound(vec![(
-        //             k.into(),
-        //             OwnedTag::Compound(
-        //                 v.into_iter()
-        //                     .map(|(k, v)| (k.into(), v.into_owned()))
-        //                     .collect(),
-        //             ),
-        //         )]))
-        //     })
-        //     .parse(input)
-        //     .map_err(|e| anyhow!("failed to parse nbt: {e:?}"))
-        nbt2::nbt::parsers::unnamed_compound_parser(self.nbt_decode_options)
-            .map(|v| {
+        nbt2::winnow::combinator::alt((
+            nbt2::nbt::parsers::root_compound_parser(self.nbt_decode_options).map(|(k, v)| {
+                OwnedTag::Compound(vec![(
+                    k.into(),
+                    OwnedTag::Compound(
+                        v.into_iter()
+                            .map(|(k, v)| (k.into(), v.into_owned()))
+                            .collect(),
+                    ),
+                )])
+            }),
+            nbt2::nbt::parsers::unnamed_compound_parser(self.nbt_decode_options).map(|v| {
                 v.into_iter()
                     .map(|(k, v)| (k.into(), v.into_owned()))
                     .collect()
-            })
-            .parse(input)
-            .map_err(|e| anyhow!("failed to parse nbt: {e:?}"))
+            }),
+        ))
+        .parse(input)
+        .map_err(|e| anyhow!("failed to parse nbt: {e:?}"))
     }
 
     fn parse_snbt(&mut self, input: &str) -> Result<Self::SnbtOutput> {
@@ -104,9 +102,19 @@ impl<'a> Harness for Nbt2Harness<'a> {
         target: &mut impl std::io::Write,
         input: &Self::NbtOutput,
     ) -> Result<()> {
-        input
-            .write(target, self.nbt_encode_options)
-            .map_err(|e| anyhow!("failed to serialise nbt: {e:?}"))
+        if let OwnedTag::Compound(compound) = input
+            && compound.len() == 1
+            && compound[0].0.is_empty()
+        {
+            target.write_all(&[compound[0].1.tag() as u8, 0, 0])?;
+            compound[0]
+                .1
+                .write_untagged(target, self.nbt_encode_options)?;
+        } else {
+            input.write(target, self.nbt_encode_options)?;
+        }
+
+        Ok(())
     }
 
     fn serialise_snbt(&mut self, input: &Self::SnbtOutput) -> Result<String> {
