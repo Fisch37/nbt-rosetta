@@ -1,11 +1,37 @@
 use std::{
     fmt::{Debug, Display},
+    io::{ErrorKind as IoErrorKind, Read, Result as IoResult},
     panic::panic_any,
     sync::mpsc::channel,
     thread,
 };
 
 use rayon::iter::ParallelIterator;
+
+pub fn read_unless_eof<R: Read>(reader: &mut R, buf: &mut [u8]) -> IoResult<usize> {
+    if buf.is_empty() {
+        return Ok(0);
+    }
+    let buf_size = buf.len();
+    let mut read_progress = 0usize;
+    while read_progress < buf_size {
+        match reader.read(buf) {
+            // read returns 0 when at EOF or buf.is_empty()
+            // since !buf.is_empty() is asserted through the guard statement
+            // we can safely say that the reader is at EOF if Ok(0).
+            Ok(0) => break,
+            Ok(this_read) => {
+                read_progress += this_read;
+            }
+            Err(e) => {
+                if e.kind() != IoErrorKind::Interrupted {
+                    return Err(e);
+                }
+            }
+        }
+    }
+    Ok(read_progress)
+}
 
 pub struct JoinFormatted<'a, I, J>(&'a I, J)
 where
@@ -46,7 +72,7 @@ where
 }
 
 pub trait IteratorExtension: Iterator {
-    fn join_formatted<J>(&self, joiner: J) -> JoinFormatted<Self, J> {
+    fn join_formatted<J>(&self, joiner: J) -> JoinFormatted<'_, Self, J> {
         JoinFormatted(self, joiner)
     }
 }
@@ -82,4 +108,3 @@ where
         handle.join().map_err(panic_any);
     }
 }
-
