@@ -36,13 +36,13 @@ fn main() -> Result<()> {
 
             match lib.to_str() {
                 Some(CrabNbtHarness::NAME) => {
-                    CrabNbtHarness::new(Version::from("26.4.1").unwrap()).test(&snbt, &nbt)
+                    CrabNbtHarness::new(Version::from("26.4.1").unwrap()).execute(&snbt, &nbt)
                 }
                 Some(Nbt2Harness::NAME) => {
-                    Nbt2Harness::new(Version::from("26.4.1").unwrap()).test(&snbt, &nbt);
+                    Nbt2Harness::new(Version::from("26.4.1").unwrap()).execute(&snbt, &nbt);
                 }
                 Some(ValenceNbtHarness::NAME) => {
-                    ValenceNbtHarness::new(Version::from("26.4.1").unwrap()).test(&snbt, &nbt)
+                    ValenceNbtHarness::new(Version::from("26.4.1").unwrap()).execute(&snbt, &nbt)
                 }
                 _ => bail!("unknown library {lib:?}"),
             }
