@@ -1,0 +1,3 @@
+[submodule "nbtcp"]
+	path = nbtcp
+	url = https://github.com/Vonr/nbtcp
