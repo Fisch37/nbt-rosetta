@@ -78,7 +78,7 @@ fn read_segment_and_advance<'a>(
         return Err(ParseError::Malformed);
     }
     let content = data.get(..header.length).ok_or(ParseError::Malformed)?;
-    *data = &data[..header.length];
+    *data = &data[header.length..];
     Ok((header, content))
 }
 
