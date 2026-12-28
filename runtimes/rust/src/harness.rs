@@ -129,7 +129,7 @@ pub trait Harness {
             Err(e) => panic!("{e}")
         };
         match nbt_serialise_result {
-            None => write_out!(&[0]),
+            None => write_out_slice!(&[]),
             Some(x) => {
                 write_out_slice!(&x)
             }
@@ -148,7 +148,7 @@ pub trait Harness {
             Err(e) => panic!("{e}")
         };
         match snbt_serialise_result {
-            None => write_out!(&[0]),
+            None => write_out_slice!(&[]),
             Some(s) => {
                 write_out_slice!(s.as_bytes())
             }
@@ -156,7 +156,7 @@ pub trait Harness {
 
         write_out!(&[0x03]);
         match nbt_snbt_match {
-            None => write_out!(&[0]),
+            None => write_out_slice!(&[]),
             Some(x) => {
                 write_out_slice!(
                     if x { &[0xff] }
@@ -164,5 +164,6 @@ pub trait Harness {
                 )
             }
         }
+        stdout.flush().unwrap();
     }
 }
