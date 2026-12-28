@@ -6,16 +6,15 @@ use derive_more::{Display, Error, From};
 pub enum ParseError {
     #[display("Test result is malformed")]
     Malformed,
-    #[from]
+    #[from] #[display("Strum parser failure: {_0}")]
     StrumParseFail(strum::ParseError),
-    #[from]
+    #[from] #[display("UTF-8 error: {_0}")]
     Utf8Error(Utf8Error),
     // this is kinda a stupid way to fix this, but I really don't care
-    #[display("{:?}", _0)]
-    InvalidSegmentHeader(Option<Box<dyn Error + Send + Sync>>),
+    #[display("Invalid segment header: {:?}", _0)]
+    InvalidSegmentHeader(Box<dyn Error + Send + Sync>),
 }
 impl ParseError {
-    const INVALID_SEGMENT_HEADER: ParseError = Self::InvalidSegmentHeader(None);
 }
 
 pub struct RuntimeOutput<'a> {
@@ -40,25 +39,31 @@ struct HeaderOutput {
 }
 impl HeaderOutput {
     pub fn from_slice(data: &mut &[u8]) -> Result<Self, ParseError> {
+        macro_rules! invalid_segment_header {
+            ($expr:expr) => {
+                || ParseError::InvalidSegmentHeader(crate::utils::SimpleError($expr).into())
+            };
+        }
+
         let segment_type = data
             .get(0)
-            .ok_or(ParseError::INVALID_SEGMENT_HEADER)
-            .and_then(|x| SegmentType::from_repr(*x).ok_or(ParseError::INVALID_SEGMENT_HEADER))?;
+            .ok_or_else(invalid_segment_header!("Expected segment type, found EOF".to_string()))
+            .and_then(|x| SegmentType::from_repr(*x).ok_or_else(invalid_segment_header!(format!("Invalid segment type id {x}"))))?;
         *data = &data[1..];
         let length = data
             .get(0..size_of::<i64>())
-            .ok_or(ParseError::INVALID_SEGMENT_HEADER)
+            .ok_or_else(invalid_segment_header!("Expected 8 byte long segment length, found EOF".to_string()))
             .map(|x| {
                 i64::from_le_bytes(x.try_into().expect(
                     "0..size_of::<i64>() must have a length compatible with i64::from_le_bytes",
                 ))
             })
-            .map_err(|e| ParseError::InvalidSegmentHeader(Some(e.into())))?;
+            .map_err(|e| ParseError::InvalidSegmentHeader(e.into()))?;
         *data = &data[size_of::<i64>()..];
         Ok(Self {
             data_type: segment_type,
             length: length.try_into().map_err(|e: std::num::TryFromIntError| {
-                ParseError::InvalidSegmentHeader(Some(e.into()))
+                ParseError::InvalidSegmentHeader(e.into())
             })?,
         })
     }

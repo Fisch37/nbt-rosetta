@@ -1,1 +1,2 @@
-/home/qther/git/nbt-rosetta/runtimes/rust/target/release/rust
+#!/bin/bash
+cd $(dirname $0) && cargo run -- $@

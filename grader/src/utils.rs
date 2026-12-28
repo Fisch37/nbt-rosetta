@@ -6,7 +6,12 @@ use std::{
     thread,
 };
 
+use derive_more::{Display, Error};
 use rayon::iter::ParallelIterator;
+
+#[derive(Debug, Display, Error)]
+#[display("{_0}")]
+pub struct SimpleError(#[error(ignore)] pub String);
 
 pub fn read_unless_eof<R: Read>(reader: &mut R, buf: &mut [u8]) -> IoResult<usize> {
     if buf.is_empty() {

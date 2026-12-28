@@ -60,7 +60,7 @@ pub enum TestCriterium {
     #[display("SNBT is canonical")]
     SnbtCanonical,
     #[display("SNBT Output is valid")]
-    SnbtOutputValid,
+    SnbtOutputMatches,
     #[display("SNBT and NBT parsing matches")]
     NbtSnbtMatch,
 }

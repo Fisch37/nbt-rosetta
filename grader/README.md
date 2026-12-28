@@ -6,6 +6,11 @@ The communication happens over standard output
 via the [runtime protocol](../runtime-protocol.md).
 See that protocol specification for more details.
 
+The environment variable `ROSETTA_VALIDATOR_PORT`
+should be set to define the TCP port of NBTCP,
+which needs to run in the background to allow this
+grader to function.
+
 ## Contribution Guide
 The grader is delibrately designed to be
 easy to read, simple to maintain and expand,

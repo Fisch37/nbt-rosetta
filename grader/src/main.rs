@@ -14,10 +14,11 @@ use derive_more::{Display, Error};
 use rayon::prelude::*;
 
 use crate::{
-    runtime_exec::Runtime,
+    runtime_exec::{Runtime, TestRunError},
     scoring::{TestRun, TestScore},
     tests::TestGroup,
     utils::ParallelIteratorExtension,
+    validator::{Nbtcp, Validator},
 };
 
 mod communication;
@@ -25,6 +26,7 @@ mod runtime_exec;
 mod scoring;
 mod tests;
 mod utils;
+mod validator;
 
 pub type SmartStringEager = smartstring::SmartString<smartstring::Compact>;
 type BoxedSSError = Box<dyn std::error::Error + Send + Sync>;
@@ -36,7 +38,7 @@ struct RuntimeExecutionError {
     cause: BoxedSSError,
 }
 #[derive(Debug, Display, Error)]
-#[display("Error while testing library: {library:?}: {cause}")]
+#[display("Error while testing library: {library:?} on test {test:?}: {cause}")]
 struct LibraryExecutionError {
     library: SmartStringEager,
     test: Option<(SmartStringEager, Option<OsString>)>,
@@ -100,13 +102,20 @@ where
 /// It also means that there are at most as many processes
 /// at one time as there are rayon threads, multiplied
 /// by the maximum number of versions per test.
-fn for_each_runtime(
+fn for_each_runtime<V: Validator + ?Sized>(
     runtime: &Runtime,
     tests: &[TestGroup],
-) -> Result<Vec<Result<TestRun, Vec<LibraryExecutionError>>>, RuntimeExecutionError> {
+    validator: &V,
+) -> Result<Vec<Result<TestRun, Vec<LibraryExecutionError>>>, RuntimeExecutionError>
+where
+    V: Sync,
+    V::Error: Error + Send + Sync + 'static,
+{
+    // TODO: TestRunError has become untenable since introducing the generic V
+    //  It is likely best to replace the error structs in this project with anyhow.
     let libraries = runtime
         .list_libraries()
-        .map_err(|e| RuntimeExecutionError {
+        .map_err(|e: TestRunError<V::Error>| RuntimeExecutionError {
             runtime: runtime.identifier().to_owned(),
             cause: e.into(),
         })?;
@@ -167,18 +176,14 @@ fn for_each_runtime(
                 }
                 let version_id: SmartStringEager = version_id
                     .to_str()
-                    .ok_or_else(
-                        || LibraryExecutionError {
-                            library: library.clone(),
-                            test: Some((test_group.group_id.clone(), Some((&version_id).into()))),
-                            cause: SimpleError::from(
-                                "Test Version ID cannot be interpreted as a utf8 string",
-                            )
-                            .into(),
-                        }, /*error_mapper!()(
-                               SimpleError::from("Test Version ID cannot be interpreted as a utf8 string")
-                           )*/
-                    )?
+                    .ok_or_else(|| LibraryExecutionError {
+                        library: library.clone(),
+                        test: Some((test_group.group_id.clone(), Some((&version_id).into()))),
+                        cause: SimpleError::from(
+                            "Test Version ID cannot be interpreted as a utf8 string",
+                        )
+                        .into(),
+                    })?
                     .into();
                 version_handles.push((
                     version_id,
@@ -205,7 +210,7 @@ fn for_each_runtime(
                         };
                     }
                     // add the result of this test version to the group results.
-                    let individual_score = test.result().map_err(error_mapper!())?;
+                    let individual_score = test.result(validator).map_err(error_mapper!())?;
                     score
                         .lock()
                         .map_err(|_| error_mapper!()(SimpleError::from("Mutex is poisoned")))?
@@ -239,6 +244,7 @@ fn for_each_runtime(
 fn main() -> Result<ExitCode, Box<dyn Error>> {
     let runtimes = Runtime::discover()?;
     let tests = TestGroup::discover()?;
+    let nbtcp = Nbtcp::create_new()?;
 
     println!(
         "Running {} tests across {} runtimes",
@@ -249,7 +255,7 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
     runtimes
         .iter()
         .par_bridge()
-        .map(|runtime| for_each_runtime(runtime, &tests))
+        .map(|runtime| for_each_runtime(runtime, &tests, &nbtcp))
         .for_each_linear(|runtime_result| {
             match runtime_result {
                 Ok(res) => {

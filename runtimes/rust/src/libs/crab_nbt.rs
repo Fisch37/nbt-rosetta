@@ -21,7 +21,7 @@ impl Harness for CrabNbtHarness {
     }
 
     fn parse_nbt(&mut self, mut input: &[u8]) -> Result<Self::NbtOutput> {
-        Ok(Nbt::read_unnamed(&mut input)?)
+        Ok(Nbt::read(&mut input)?)
     }
 
     fn serialise_nbt(

@@ -13,15 +13,22 @@ use crate::communication::{ParseError, parse_test_result_output};
 use crate::scoring::{Grade, IndividualScore, TestCriterium};
 use crate::tests::Test;
 use crate::utils::read_unless_eof;
+use crate::validator::Validator;
 
 const RUNTIME_DIR: &str = "runtimes";
 const RUNTIME_EXECUTABLE_PATH: &str = "runtime_exec";
 
 #[derive(Debug, From, Display, Error)]
-pub enum TestRunError {
+pub enum TestRunError<ValidationError> {
+    #[display("I/O error: {_0}")]
     Io(IoError),
+    #[display("Parse error: {_0}")]
     Parse(ParseError),
+    #[display("Test crashed with status: {_0}")]
     Crash(#[error(ignore)] ExitStatus),
+    #[from(ignore)]
+    #[display("Validator error: {_0}")]
+    ValidationError(ValidationError),
 }
 
 pub struct Runtime {
@@ -59,12 +66,12 @@ impl Runtime {
         Command::new(&self.executable)
     }
 
-    pub fn list_libraries(&self) -> Result<Vec<SmartStringEager>, TestRunError> {
+    pub fn list_libraries<VE>(&self) -> Result<Vec<SmartStringEager>, TestRunError<VE>> {
         let mut command = self
             .empty_command()
             .arg("list_libs")
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            // .stderr(Stdio::null())
             .spawn()?;
         let mut stdout = command.stdout.take().unwrap();
         match command.wait()? {
@@ -99,7 +106,10 @@ pub struct TestHandle {
     snbt_file: PathBuf,
 }
 impl TestHandle {
-    pub fn result(self) -> Result<IndividualScore, TestRunError> {
+    pub fn result<V: Validator + ?Sized>(
+        self,
+        validator: &V,
+    ) -> Result<IndividualScore, TestRunError<V::Error>> {
         let output = self.process.wait_with_output()?;
         if !output.status.success() {
             return Err(TestRunError::Crash(output.status));
@@ -111,8 +121,17 @@ impl TestHandle {
             TestCriterium::NbtRoundtrip,
             Self::compare_nbt_output(&self.nbt_file, result.nbt_data)?,
         );
-        score.mark_criterium(TestCriterium::SnbtCanonical, todo!("How to grade this?"));
-        score.mark_criterium(TestCriterium::SnbtOutputValid, todo!("Grade this"));
+        // TODO: SnbtCanonical must either be overhauled or replaced by another criterium
+        score.mark_criterium(TestCriterium::SnbtCanonical, Grade::NotSupported);
+        score.mark_criterium(
+            TestCriterium::SnbtOutputMatches,
+            Self::compare_nbt_output(
+                &self.nbt_file,
+                &validator
+                    .snbt_to_nbt(result.snbt_data)
+                    .map_err(TestRunError::ValidationError)?,
+            )?,
+        );
         score.mark_criterium(
             TestCriterium::NbtSnbtMatch,
             result
@@ -120,9 +139,10 @@ impl TestHandle {
                 .map(|x| if x { Grade::Pass } else { Grade::Fail })
                 .unwrap_or(Grade::NotSupported),
         );
+        Ok(score)
     }
 
-    fn compare_nbt_output(nbt_file: &Path, tester: &[u8]) -> Result<Grade, TestRunError> {
+    fn compare_nbt_output<VE>(nbt_file: &Path, tester: &[u8]) -> Result<Grade, TestRunError<VE>> {
         let reader = BufReader::new(File::open(nbt_file)?);
         Ok(if are_readers_equal::<_, _, 4096>(reader, tester)? {
             Grade::Pass
