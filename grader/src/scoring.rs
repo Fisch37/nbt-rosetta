@@ -102,8 +102,7 @@ impl IndividualScore {
     }
 
     fn get_error_report_if_not_empty(&self) -> Option<&str> {
-        Some(self.error_report.as_str())
-            .filter(|x| !x.is_empty())
+        Some(self.error_report.as_str()).filter(|x| !x.is_empty())
     }
 }
 impl BitOr for IndividualScore {
@@ -118,10 +117,10 @@ impl BitOr for IndividualScore {
             // Ensure that "second_report" is only Some if "first_report" is Some.
             let (first_report, second_report) = match (
                 self.get_error_report_if_not_empty(),
-                rhs.get_error_report_if_not_empty()
+                rhs.get_error_report_if_not_empty(),
             ) {
                 (None, Some(x)) => (Some(x), None),
-                x => x
+                x => x,
             };
             if let Some(s) = first_report {
                 output.error_report.push_str(s);
