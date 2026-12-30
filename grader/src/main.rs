@@ -264,13 +264,21 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
                             Ok(test_results) => {
                                 println!("Test results for {}:", test_results.id);
                                 for (test, results) in test_results.by_test() {
-                                    println!("for {test}: {:?}", results.get_total());
+                                    println!("for {test}:");
+                                    let single_test_total = results.get_total();
+                                    for (criterium, grade) in single_test_total.get_grades() {
+                                        println!("  {criterium}: {}", grade.expect("successful tests should be fully graded"));
+                                    }
+                                    if !single_test_total.get_error_report().is_empty() {
+                                        println!("(Errors)");
+                                        println!("{}", single_test_total.get_error_report())
+                                    }
                                     // TODO: For higher verbosity there should be a listing of each version's score.
                                 }
 
                                 for (version, score) in test_results.by_versions() {
                                     println!("{version}:");
-                                    for (criterium, grade) in score.get_scores() {
+                                    for (criterium, grade) in score.get_grades() {
                                         if let Some(grade) = grade {
                                             println!("  {criterium}: {grade}")
                                         }

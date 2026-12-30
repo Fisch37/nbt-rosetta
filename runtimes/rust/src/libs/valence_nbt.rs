@@ -21,12 +21,12 @@ impl Harness for ValenceNbtHarness {
         Self
     }
 
-    fn parse_nbt(&mut self, mut input: &[u8]) -> Result<Self::NbtOutput> {
+    fn parse_nbt(&self, mut input: &[u8]) -> Result<Self::NbtOutput> {
         Ok(valence_nbt::from_binary(&mut input)?.0)
     }
 
     fn serialise_nbt(
-        &mut self,
+        &self,
         target: &mut impl std::io::Write,
         input: &Self::NbtOutput,
     ) -> Result<()> {

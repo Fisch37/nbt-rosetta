@@ -1,8 +1,14 @@
-use std::{error::Error, fmt::Display, io::{Write, stdout}, panic::panic_any};
+use std::{
+    any::Any,
+    error::Error,
+    fmt::Display,
+    io::{Write, stdout},
+    panic::RefUnwindSafe,
+};
 
 use crate::Result;
 
-use anyhow::bail;
+use anyhow::{anyhow, bail};
 use version_compare::Version;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -14,9 +20,17 @@ impl Display for FeatureNotSupported {
 }
 impl Error for FeatureNotSupported {}
 
+const REPORT_STATUS_OK: u8 = 0x00;
+const REPORT_STATUS_NOT_SUPPORTED: u8 = 0x01;
+const REPORT_STATUS_ERROR: u8 = 0x80;
+
 /// This is the testing and benchmarking harness
 /// used to unify the API of the different parsers.
-pub trait Harness {
+pub trait Harness: RefUnwindSafe
+where
+    Self::NbtOutput: RefUnwindSafe,
+    Self::SnbtOutput: RefUnwindSafe,
+{
     type NbtOutput: PartialEq<Self::SnbtOutput>;
     type SnbtOutput: PartialEq<Self::NbtOutput>;
     const NAME: &str;
@@ -34,24 +48,24 @@ pub trait Harness {
         Self: Sized;
 
     /// Function to parse uncompressed NBT data.
-    fn parse_nbt(&mut self, _input: &[u8]) -> Result<Self::NbtOutput> {
+    fn parse_nbt(&self, _input: &[u8]) -> Result<Self::NbtOutput> {
         bail!(FeatureNotSupported("NBT parsing"))
     }
 
     /// Function to parse SNBT data.
-    fn parse_snbt(&mut self, _input: &str) -> Result<Self::SnbtOutput> {
+    fn parse_snbt(&self, _input: &str) -> Result<Self::SnbtOutput> {
         bail!(FeatureNotSupported("SNBT parsing"))
     }
 
     /// Function to serialise NBT into target.
-    fn serialise_nbt(&mut self, _target: &mut impl Write, _input: &Self::NbtOutput) -> Result<()> {
+    fn serialise_nbt(&self, _target: &mut impl Write, _input: &Self::NbtOutput) -> Result<()> {
         bail!(FeatureNotSupported("NBT parsing"))
     }
 
     /// Function to serialise NBT into an SNBT string, returning the resulting string.
     // Using a return value here, because doing so allows
     // us to account for preallocation in benchmarks.
-    fn serialise_nbt_to_snbt(&mut self, _input: &Self::NbtOutput) -> Result<String> {
+    fn serialise_nbt_to_snbt(&self, _input: &Self::NbtOutput) -> Result<String> {
         bail!(FeatureNotSupported("SNBT serialisation from NBT"))
     }
 
@@ -63,107 +77,141 @@ pub trait Harness {
     /// Function to serialise SNBT into a string, returning the resulting string.
     // Using a return value here, because doing so allows
     // us to account for preallocation in benchmarks.
-    fn serialise_snbt(&mut self, _input: &Self::SnbtOutput) -> Result<String> {
+    fn serialise_snbt(&self, _input: &Self::SnbtOutput) -> Result<String> {
         bail!(FeatureNotSupported("SNBT serialisation"))
     }
 
-    fn execute(&mut self, snbt: &str, nbt: &[u8]) {
-        let error_is_unsupported = |e: &anyhow::Error| e.downcast_ref::<FeatureNotSupported>().is_some();
-        
-        let parsed_snbt = self.parse_snbt(snbt);
-        let snbt_parse_unsupported = parsed_snbt
-            .as_ref()
-            .is_err_and(error_is_unsupported);
-
-        let parsed_nbt = self.parse_nbt(nbt);
-        eprintln!("NBT parse successful: {}", parsed_nbt.is_ok());
-        let nbt_parse_unsupported = parsed_nbt
-            .as_ref()
-            .is_err_and(error_is_unsupported);
-
-        let nbt_snbt_match = if snbt_parse_unsupported || nbt_parse_unsupported {
-            None
-        } else if parsed_nbt.as_ref().is_ok_and(|parsed_nbt| {
-            parsed_snbt
-                .as_ref()
-                .is_ok_and(|parsed_snbt| parsed_nbt == parsed_snbt)
-        }) {
-            Some(true)
-        } else {
-            Some(false)
+    fn execute(&self, snbt: &str, nbt: &[u8]) {
+        let format_panic = |p: Box<dyn Any + Send>| {
+            if let Some(e) = p.downcast_ref::<String>() {
+                return anyhow!("Library {} panicked: {e}", Self::NAME);
+            }
+            if let Some(e) = p.downcast_ref::<&str>() {
+                return anyhow!("Library {} panicked: {e}", Self::NAME);
+            }
+            // Since Any::downcast_ref requires T to be sized (implicitly),
+            // there is no way to handle all Displayable panics.
+            // This is sad, but can't really be solved.
+            // String and &str are typically the result of panics though.
+            return anyhow!("Library {} panicked with unprintable payload", Self::NAME);
         };
-        
-        let mut stdout = stdout().lock();
-        macro_rules! write_out {
-            ($data:expr) => {
-                stdout.write_all($data).unwrap()
+        /// Call an API feature of the harness safely,
+        /// guaranteeing that the callee does not panic
+        macro_rules! call_api {
+            ($($call_expr:tt)+) => {
+                match std::panic::catch_unwind(|| $($call_expr)+) {
+                    Ok(Ok(x)) => Ok(x),
+                    Ok(Err(e)) => Err(e),
+                    Err(e) => Err(format_panic(e))
+                }
             };
         }
-        macro_rules! write_out_slice {
-            ($slice:expr) => {{
-                let data = $slice;
-                let len_bytes = i64::try_from(data.len())
-                    .expect("slice must be smaller than i64::MAX")
-                    .to_le_bytes();
-                write_out!(&len_bytes);
-                write_out!(data);
-            }}
+        let mut stdout = stdout().lock();
+        let mut errors = String::new();
+        macro_rules! write_report {
+            ($type:expr, $res:expr) => {
+                write_report!($type, $res, |x| x)
+            };
+            ($type:expr, $res:expr, $mapper:expr) => {{
+                let res = $res;
+                let status = match &res {
+                    Ok(_) => REPORT_STATUS_OK,
+                    Err(e) => {
+                        if e.downcast_ref::<FeatureNotSupported>().is_some() {
+                            REPORT_STATUS_NOT_SUPPORTED
+                        } else {
+                            add_error(&mut errors, e);
+                            REPORT_STATUS_ERROR
+                        }
+                    }
+                };
+                write_segment(
+                    &mut stdout,
+                    $type,
+                    status,
+                    res.as_ref().ok().map_or(&[], $mapper),
+                );
+            }};
         }
+
+        let parsed_snbt = call_api!(self.parse_snbt(snbt));
+        let parsed_nbt = call_api!(self.parse_nbt(nbt));
+        eprintln!("NBT parse successful: {}", parsed_nbt.is_ok());
+
+        let nbt_snbt_match = match (&parsed_snbt, &parsed_nbt) {
+            (Ok(a), Ok(b)) => call_api!(Ok(a == b)),
+            (_, _) => Err(anyhow!(
+                "Cannot compare snbt and nbt because one or both failed"
+            )),
+        };
 
         // NBT Data
-        write_out!(&[0x01]);
-        let nbt_serialise_result = match parsed_nbt.as_ref() {
-            Ok(nbt) => {
-                let mut output = Vec::new();
-                if let Err(e) = self.serialise_nbt(&mut output, nbt) {
-                    if error_is_unsupported(&e) {
-                        None
-                    } else {
-                        panic_any(e)
-                    }
-                } else {
-                    Some(output)
-                }
-            },
-            Err(e) if error_is_unsupported(e) => None,
-            Err(e) => panic!("{e}")
-        };
-        match nbt_serialise_result {
-            None => write_out_slice!(&[]),
-            Some(x) => {
-                write_out_slice!(&x)
-            }
-        }
+        let nbt_serialise_result = parsed_nbt
+            .as_ref()
+            .map_err(|e| {
+                preserve_not_supported(e, || {
+                    anyhow!("Serialisation cannot succeed, because deserialisation failed")
+                })
+            })
+            .and_then(|nbt| {
+                call_api!({
+                    let mut out = Vec::new();
+                    self.serialise_nbt(&mut out, nbt).map(|_| out)
+                })
+            });
+        write_report!(0x01, nbt_serialise_result);
 
-        write_out!(&[0x02]);
-        let snbt_serialise_result = match parsed_nbt.as_ref() {
-            Ok(nbt) => {
-                self.serialise_nbt_to_snbt(nbt)
-                    // Ensuring code can only progress if the error is an unsupported error
-                    .inspect_err(|e| if !error_is_unsupported(e) { panic!("{e}") })
-                    // unsupported should become None, so this works as planned
-                    .ok()
-            },
-            Err(e) if error_is_unsupported(e) => None,
-            Err(e) => panic!("{e}")
-        };
-        match snbt_serialise_result {
-            None => write_out_slice!(&[]),
-            Some(s) => {
-                write_out_slice!(s.as_bytes())
-            }
-        }
+        // SNBT data
+        let snbt_serialise_result = parsed_nbt
+            .as_ref()
+            .map_err(|e| {
+                preserve_not_supported(e, || {
+                    anyhow!("SNBT serialisation cannot succeed, because NBT deserialisation failed")
+                })
+            })
+            .and_then(|nbt| call_api!(self.serialise_nbt_to_snbt(nbt)));
+        write_report!(0x02, snbt_serialise_result, |x| x.as_bytes());
 
-        write_out!(&[0x03]);
-        match nbt_snbt_match {
-            None => write_out_slice!(&[]),
-            Some(x) => {
-                write_out_slice!(
-                    if x { &[0xff] }
-                    else { &[0x00] }
-                )
-            }
-        }
+        // NBT SNBT structural equivalence
+        write_report!(
+            0x03,
+            nbt_snbt_match.map(|x| if x { [0xffu8] } else { [0x00] })
+        );
+
+        // Library errors
+
+        write_segment(&mut stdout, 0x04, REPORT_STATUS_OK, errors.as_bytes());
+
         stdout.flush().unwrap();
     }
+}
+
+fn preserve_not_supported(
+    e: &crate::Error,
+    constructor: impl FnOnce() -> crate::Error,
+) -> crate::Error {
+    if let Some(f) = e.downcast_ref::<FeatureNotSupported>() {
+        anyhow!(f.clone())
+    } else {
+        constructor()
+    }
+}
+
+fn write_segment(dest: &mut impl Write, segment_type: u8, status: u8, data: &[u8]) {
+    macro_rules! write_out {
+        ($data:expr) => {
+            dest.write_all($data).unwrap()
+        };
+    }
+    write_out!(&[segment_type, status]);
+    let len_bytes = i64::try_from(data.len())
+        .expect("slice must be smaller than i64::MAX")
+        .to_le_bytes();
+    write_out!(&len_bytes);
+    write_out!(data);
+}
+
+fn add_error(out: &mut String, e: &crate::Error) {
+    out.push_str(&e.to_string());
+    out.push('\n');
 }

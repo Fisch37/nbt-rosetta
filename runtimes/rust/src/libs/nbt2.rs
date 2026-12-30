@@ -69,7 +69,7 @@ impl<'a> Harness for Nbt2Harness<'a> {
         }
     }
 
-    fn parse_nbt(&mut self, input: &[u8]) -> Result<Self::NbtOutput> {
+    fn parse_nbt(&self, input: &[u8]) -> Result<Self::NbtOutput> {
         nbt2::winnow::combinator::alt((
             nbt2::nbt::parsers::root_compound_parser(self.nbt_decode_options).map(|(k, v)| {
                 OwnedTag::Compound(vec![(
@@ -91,14 +91,14 @@ impl<'a> Harness for Nbt2Harness<'a> {
         .map_err(|e| anyhow!("failed to parse nbt: {e:?}"))
     }
 
-    fn parse_snbt(&mut self, input: &str) -> Result<Self::SnbtOutput> {
+    fn parse_snbt(&self, input: &str) -> Result<Self::SnbtOutput> {
         snbt_parser(self.snbt_decode_options)
             .parse(input)
             .map_err(|e| anyhow!("failed to parse snbt: {e:?}"))
     }
 
     fn serialise_nbt(
-        &mut self,
+        &self,
         target: &mut impl std::io::Write,
         input: &Self::NbtOutput,
     ) -> Result<()> {
@@ -117,7 +117,7 @@ impl<'a> Harness for Nbt2Harness<'a> {
         Ok(())
     }
 
-    fn serialise_snbt(&mut self, input: &Self::SnbtOutput) -> Result<String> {
+    fn serialise_snbt(&self, input: &Self::SnbtOutput) -> Result<String> {
         Ok(input.display(self.snbt_encode_options).to_string())
     }
 }

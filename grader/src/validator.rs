@@ -29,7 +29,7 @@ pub struct Nbtcp {
 impl Nbtcp {
     pub fn create_new() -> Result<Self, Box<dyn Error>> {
         Ok(Self {
-            port: 8000/*env::var("ROSETTA_VALIDATOR_PORT")?.parse()?*/,
+            port: 8000, /*env::var("ROSETTA_VALIDATOR_PORT")?.parse()?*/
         })
     }
 

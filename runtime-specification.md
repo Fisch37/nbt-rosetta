@@ -17,13 +17,31 @@ perform serialisation and deserialisation.
 The output of a runtime is split into segments, which are to be in the following
 binary format:
 1. segment type (8 bits)
-2. segment length in bytes (64 bits, twos-complement, little endian)
-3. segment data (8*segment length bits)
+2. segment status (8 bits)
+3. segment length in bytes (64 bits, twos-complement, little endian)
+4. segment data (8*segment length bits)
 
 The allowed segments and their ordering are strictly defined and any deviation
 in sent segments or their order from this standard should be treated
-as a runtime error. The following segments and ordering are expected:
+as a runtime error.
 
+### Segment Status
+A segment's status indicates whether data for this segment is available
+and whether the data is valid. The following status bytes are allowed:
+
+- status=0x00:
+  All OK. The data in the segment is valid and no error occurred.
+- status=0x01:
+  The prerequisites for this segment cannot be met by the library.
+  The segment should not hold any data and no error occurred.
+- status=0x80:
+  The prerequisites are met by the library, but executing the necessary
+  code caused some error on the library's side.
+  Data may be available in this segment, but its state is undefined.
+  The error segment should hold data.
+
+### Segment Types
+The following segments and ordering are expected:
 1. type=0x01: raw NBT data
   - the byte data produced by serialising the structure first generated
     by reading the NBT input into NBT.
@@ -32,16 +50,26 @@ as a runtime error. The following segments and ordering are expected:
     by reading the NBT input.
   - this segment's payload must be UTF-8 encoded.
   - if SNBT serialisation is not supported by the library,
-    this segment should have a length of 0.
+    this segment should have a status of 0x01.
 3. type=0x03: NBT SNBT structural equivalence
   - if the structures deserialised from NBT and SNBT are considered
     equivalent by the library, the first byte must have a value of 0xff,
     otherwise it must have a value of 0x00.
   - if either NBT or SNBT deserialisation is not supported by the library,
-    must have a length of 0. Otherwise, the length must be 1.
-    
+    this segment's status must be 0x01 and no data should be available.
+4. type=0x04: Library errors
+  - If at least one segment in this report has a status of 0x80,
+    this segment type must contain a UTF-8 encoded string reporting
+    the errors that occurred. If multiple errors occurred, all errors
+    should be reported in this segment.
+  - The formatting of the segment data is deliberately left undefined,
+    but runtimes should consider that the string will be displayed,
+    so readability is important.
+  - This segment should always have a status of 0x00, even if no errors occurred.
+    Should an error occur while writing this segment's data, the status may be set
+    to 0x80 instead. This will then be treated as a runtime error.
 
-### Criteria
+## Criteria
 Criteria are the aspects of a single test. In the course of a test all
 applicable criteria must be checked and a grade for each of these
 criteria must be set.

@@ -20,12 +20,12 @@ impl Harness for CrabNbtHarness {
         Self
     }
 
-    fn parse_nbt(&mut self, mut input: &[u8]) -> Result<Self::NbtOutput> {
+    fn parse_nbt(&self, mut input: &[u8]) -> Result<Self::NbtOutput> {
         Ok(Nbt::read(&mut input)?)
     }
 
     fn serialise_nbt(
-        &mut self,
+        &self,
         target: &mut impl std::io::Write,
         input: &Self::NbtOutput,
     ) -> Result<()> {

@@ -69,6 +69,7 @@ pub enum TestCriterium {
 #[derive(Clone, Debug, Default)]
 pub struct IndividualScore {
     grades: [Option<Grade>; TestCriterium::COUNT],
+    error_report: SmartStringEager,
 }
 impl IndividualScore {
     /// Grade a criterium, panicking if that criterium is already graded.
@@ -85,11 +86,24 @@ impl IndividualScore {
         self.grades[criterium as usize]
     }
 
-    pub fn get_scores(&self) -> impl Iterator<Item = (TestCriterium, Option<Grade>)> {
+    pub fn get_grades(&self) -> impl Iterator<Item = (TestCriterium, Option<Grade>)> {
         TestCriterium::VARIANTS
             .iter()
             .copied()
             .zip(self.grades.iter().copied())
+    }
+
+    pub fn set_error_report(&mut self, report: SmartStringEager) {
+        self.error_report = report;
+    }
+
+    pub fn get_error_report(&self) -> &str {
+        &self.error_report
+    }
+
+    fn get_error_report_if_not_empty(&self) -> Option<&str> {
+        Some(self.error_report.as_str())
+            .filter(|x| !x.is_empty())
     }
 }
 impl BitOr for IndividualScore {
@@ -97,6 +111,28 @@ impl BitOr for IndividualScore {
 
     fn bitor(self, rhs: Self) -> Self::Output {
         let mut output = IndividualScore::default();
+        {
+            // Probably wildly overcomplicated piece of code.
+            // There may actually be a function for this in the stdlib, I don't remember anymore.
+
+            // Ensure that "second_report" is only Some if "first_report" is Some.
+            let (first_report, second_report) = match (
+                self.get_error_report_if_not_empty(),
+                rhs.get_error_report_if_not_empty()
+            ) {
+                (None, Some(x)) => (Some(x), None),
+                x => x
+            };
+            if let Some(s) = first_report {
+                output.error_report.push_str(s);
+            }
+            // Since first_report must have been Some, introducing a newline here is always correct.
+            if let Some(s) = second_report {
+                output.error_report.push('\n');
+                output.error_report.push_str(s);
+            }
+            // Yep, that's right. All that was just to resolve a minor formatting issue.
+        }
         // I'm sure this could be done with some clever mass operation
         for &criterium in TestCriterium::VARIANTS {
             let grade = match (self.get_grade(criterium), rhs.get_grade(criterium)) {
@@ -115,6 +151,9 @@ impl BitAnd for IndividualScore {
 
     fn bitand(self, rhs: Self) -> Self::Output {
         let mut output = Self::default();
+        output.error_report.push_str(&self.error_report);
+        output.error_report.push('\n');
+        output.error_report.push_str(&rhs.error_report);
         for &criterium in TestCriterium::VARIANTS {
             if let Some(x) = self.get_grade(criterium)
                 && let Some(y) = rhs.get_grade(criterium)
@@ -207,7 +246,6 @@ impl TestRun {
                         .unwrap_or_default(),
                 )
             })
-            .map(|k| k)
             // TODO: Remove this damn collect and actually fix the nightmare that is chunk_by
             .collect::<Vec<_>>()
     }

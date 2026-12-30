@@ -9,7 +9,7 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use derive_more::{Display, Error, From};
 
 use crate::SmartStringEager;
-use crate::communication::{ParseError, parse_test_result_output};
+use crate::communication::{ParseError, RuntimeOutput, Segment};
 use crate::scoring::{Grade, IndividualScore, TestCriterium};
 use crate::tests::Test;
 use crate::utils::read_unless_eof;
@@ -26,6 +26,8 @@ pub enum TestRunError<ValidationError> {
     Parse(ParseError),
     #[display("Test crashed with status: {_0}")]
     Crash(#[error(ignore)] ExitStatus),
+    #[display("Runtime failed reporting its errors")]
+    RuntimeErrorReportFailed,
     #[from(ignore)]
     #[display("Validator error: {_0}")]
     ValidationError(ValidationError),
@@ -114,31 +116,61 @@ impl TestHandle {
         if !output.status.success() {
             return Err(TestRunError::Crash(output.status));
         }
-        let result = parse_test_result_output(&output.stdout)?;
+        let result = RuntimeOutput::parse_test_result_output(&output.stdout)?;
         let mut score = IndividualScore::default();
 
+        // We could add this as a method to Segment,
+        // but given its highly specific nature,
+        // the code will be more readable if we leave it here
+        macro_rules! grade_completion {
+            ($var:ident @ $segment:expr => $processing:expr) => {
+                match $segment {
+                    Segment::Ok($var) => $processing,
+                    Segment::Error => Grade::Fail,
+                    Segment::NotSupported => Grade::NotSupported,
+                }
+            };
+        }
         score.mark_criterium(
             TestCriterium::NbtRoundtrip,
-            Self::compare_nbt_output(&self.nbt_file, result.nbt_data)?,
+            grade_completion!(
+                data @ &result.nbt_data => Self::compare_nbt_output(&self.nbt_file, data)?
+            ),
         );
         // TODO: SnbtCanonical must either be overhauled or replaced by another criterium
         score.mark_criterium(TestCriterium::SnbtCanonical, Grade::NotSupported);
         score.mark_criterium(
             TestCriterium::SnbtOutputMatches,
-            Self::compare_nbt_output(
-                &self.nbt_file,
-                &validator
-                    .snbt_to_nbt(result.snbt_data)
-                    .map_err(TestRunError::ValidationError)?,
-            )?,
+            grade_completion!(
+                data @ &result.snbt_data => {
+                    Self::compare_nbt_output(
+                        &self.nbt_file,
+                        &validator
+                            .snbt_to_nbt(data)
+                            .map_err(TestRunError::ValidationError)?,
+                    )?
+                }
+            ),
         );
         score.mark_criterium(
             TestCriterium::NbtSnbtMatch,
-            result
-                .structurally_equivalent
-                .map(|x| if x { Grade::Pass } else { Grade::Fail })
-                .unwrap_or(Grade::NotSupported),
+            grade_completion!(
+                x @ &result.structurally_equivalent => {
+                    if *x {
+                        Grade::Pass
+                    } else {
+                        Grade::Fail
+                    }
+                }
+            ),
         );
+        score.set_error_report(match result.errors {
+            Segment::Ok(x) => x.into(),
+            Segment::NotSupported => {
+                panic!("Runtimes set error as unsupported, which is forbidden!")
+            }
+            Segment::Error => return Err(TestRunError::RuntimeErrorReportFailed),
+        });
         Ok(score)
     }
 
