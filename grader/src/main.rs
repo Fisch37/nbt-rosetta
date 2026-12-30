@@ -243,7 +243,10 @@ where
 
 fn main() -> Result<ExitCode, Box<dyn Error>> {
     let runtimes = Runtime::discover()?;
-    let tests = TestGroup::discover()?;
+    let tests = TestGroup::discover()?
+        .into_iter()
+        .filter(|x| !x.tests.is_empty())
+        .collect::<Vec<_>>();
     let nbtcp = Nbtcp::create_new()?;
 
     println!(
@@ -267,7 +270,7 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
                                     println!("for {test}:");
                                     let single_test_total = results.get_total();
                                     for (criterium, grade) in single_test_total.get_grades() {
-                                        println!("  {criterium}: {}", grade.expect("successful tests should be fully graded"));
+                                        println!("  {criterium}: {}", grade.expect("Successful tests must be fully graded"));
                                     }
                                     if !single_test_total.get_error_report().is_empty() {
                                         println!("(Errors)");
