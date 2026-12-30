@@ -93,6 +93,7 @@ impl Runtime {
             .arg(&test.nbt_file)
             .arg(&test.snbt_file)
             .stdout(Stdio::piped())
+            .stderr(Stdio::null())
             .spawn()
             .map(|process| TestHandle {
                 process,
