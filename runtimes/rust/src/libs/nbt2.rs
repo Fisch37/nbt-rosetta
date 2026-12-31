@@ -120,4 +120,8 @@ impl<'a> Harness for Nbt2Harness<'a> {
     fn serialise_snbt(&self, input: &Self::SnbtOutput) -> Result<String> {
         Ok(input.display(self.snbt_encode_options).to_string())
     }
+
+    fn serialise_nbt_to_snbt(&self, input: &Self::NbtOutput) -> Result<String> {
+        self.serialise_snbt(input)
+    }
 }
