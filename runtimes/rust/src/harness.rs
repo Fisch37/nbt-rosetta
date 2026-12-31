@@ -93,7 +93,7 @@ where
             // there is no way to handle all Displayable panics.
             // This is sad, but can't really be solved.
             // String and &str are typically the result of panics though.
-            return anyhow!("Library {} panicked with unprintable payload", Self::NAME);
+            anyhow!("Library {} panicked with unprintable payload", Self::NAME)
         };
         /// Call an API feature of the harness safely,
         /// guaranteeing that the callee does not panic
@@ -108,6 +108,10 @@ where
         }
         let mut stdout = stdout().lock();
         let mut errors = String::new();
+        let mut add_error = |e: &crate::Error| {
+            errors.push_str(&e.to_string());
+            errors.push('\n');
+        };
         macro_rules! write_report {
             ($type:expr, $res:expr) => {
                 write_report!($type, $res, |x| x)
@@ -120,7 +124,7 @@ where
                         if e.downcast_ref::<FeatureNotSupported>().is_some() {
                             REPORT_STATUS_NOT_SUPPORTED
                         } else {
-                            add_error(&mut errors, e);
+                            add_error(e);
                             REPORT_STATUS_ERROR
                         }
                     }
@@ -134,8 +138,8 @@ where
             }};
         }
 
-        let parsed_snbt = call_api!(self.parse_snbt(snbt));
-        let parsed_nbt = call_api!(self.parse_nbt(nbt));
+        let parsed_snbt = call_api!(self.parse_snbt(snbt)).inspect_err(&mut add_error);
+        let parsed_nbt = call_api!(self.parse_nbt(nbt)).inspect_err(&mut add_error);
         eprintln!("NBT parse successful: {}", parsed_nbt.is_ok());
 
         let nbt_snbt_match = match (&parsed_snbt, &parsed_nbt) {
@@ -179,7 +183,7 @@ where
         );
 
         // Library errors
-
+        // i wanted to drop(add_error) here to resolve a mut & immut borrow, but apparently you can just _do_ that??
         write_segment(&mut stdout, 0x04, REPORT_STATUS_OK, errors.as_bytes());
 
         stdout.flush().unwrap();
@@ -191,7 +195,7 @@ fn preserve_not_supported(
     constructor: impl FnOnce() -> crate::Error,
 ) -> crate::Error {
     if let Some(f) = e.downcast_ref::<FeatureNotSupported>() {
-        anyhow!(f.clone())
+        anyhow!(*f)
     } else {
         constructor()
     }
@@ -209,9 +213,4 @@ fn write_segment(dest: &mut impl Write, segment_type: u8, status: u8, data: &[u8
         .to_le_bytes();
     write_out!(&len_bytes);
     write_out!(data);
-}
-
-fn add_error(out: &mut String, e: &crate::Error) {
-    out.push_str(&e.to_string());
-    out.push('\n');
 }
