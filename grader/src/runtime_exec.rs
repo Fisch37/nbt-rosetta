@@ -1,8 +1,8 @@
 //! Responsible for the API to call a runtime with some task
 
 use std::ffi::OsStr;
-use std::fs::File;
-use std::io::{BufReader, Error as IoError, Read, Result as IoResult};
+use std::fs;
+use std::io::{Error as IoError, Read, Result as IoResult};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 
@@ -12,8 +12,7 @@ use crate::SmartStringEager;
 use crate::communication::{ParseError, RuntimeOutput, Segment};
 use crate::scoring::{Grade, IndividualScore, TestCriterium};
 use crate::tests::Test;
-use crate::utils::read_unless_eof;
-use crate::validator::Validator;
+use crate::validator::{Validator, ValidatorFormat};
 
 const RUNTIME_DIR: &str = "runtimes";
 const RUNTIME_EXECUTABLE_PATH: &str = "runtime_exec";
@@ -135,7 +134,11 @@ impl TestHandle {
         score.mark_criterium(
             TestCriterium::NbtRoundtrip,
             grade_completion!(
-                data @ &result.nbt_data => Self::compare_nbt_output(&self.nbt_file, data)?
+                data @ &result.nbt_data => Self::compare_nbt_output(
+                    &self.nbt_file,
+                    ValidatorFormat::Nbt(data),
+                    validator
+                )?
             ),
         );
         // TODO: SnbtCanonical must either be overhauled or replaced by another criterium
@@ -146,9 +149,8 @@ impl TestHandle {
                 data @ &result.snbt_data => {
                     Self::compare_nbt_output(
                         &self.nbt_file,
-                        &validator
-                            .snbt_to_nbt(data)
-                            .map_err(TestRunError::ValidationError)?,
+                        ValidatorFormat::Snbt(*data),
+                        validator,
                     )?
                 }
             ),
@@ -175,35 +177,15 @@ impl TestHandle {
         Ok(score)
     }
 
-    fn compare_nbt_output<VE>(nbt_file: &Path, tester: &[u8]) -> Result<Grade, TestRunError<VE>> {
-        let reader = BufReader::new(File::open(nbt_file)?);
-        Ok(if are_readers_equal::<_, _, 4096>(reader, tester)? {
-            Grade::Pass
-        } else {
-            Grade::Fail
-        })
+    fn compare_nbt_output<V: Validator + ?Sized>(
+        nbt_file: &Path,
+        input: ValidatorFormat,
+        validator: &V,
+    ) -> Result<Grade, TestRunError<V::Error>> {
+        let target_file = fs::read(nbt_file)?;
+        validator
+            .is_equal(input, ValidatorFormat::Nbt(&target_file))
+            .map(|x| if x { Grade::Pass } else { Grade::Fail })
+            .map_err(TestRunError::ValidationError)
     }
-}
-
-fn are_readers_equal<R1: Read, R2: Read, const BUF_SIZE: usize>(
-    mut a: R1,
-    mut b: R2,
-) -> IoResult<bool> {
-    let mut a_buf = Box::new([0u8; BUF_SIZE]);
-    let mut b_buf = Box::new([0u8; BUF_SIZE]);
-
-    Ok(loop {
-        let a_read = read_unless_eof(&mut a, &mut *a_buf)?;
-        let b_read = read_unless_eof(&mut b, &mut *b_buf)?;
-        if a_read != b_read {
-            break false;
-        } else if a_read == 0 {
-            break true;
-        }
-        let a_segment = &a_buf[..a_read];
-        let b_segment = &b_buf[..b_read];
-        if *a_segment == *b_segment {
-            break false;
-        }
-    })
 }

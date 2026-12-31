@@ -1,8 +1,45 @@
-use std::env;
+use std::array;
+use std::env::{self, VarError};
 use std::error::Error;
 use std::io::{Error as IoError, Read, Write};
 use std::net::{Ipv4Addr, SocketAddrV4, TcpStream};
 use std::time::Duration;
+
+#[repr(u8)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, strum::EnumDiscriminants)]
+pub enum ValidatorFormat<'a> {
+    Nbt(&'a [u8]) = 0,
+    Snbt(&'a str) = 1,
+}
+impl<'a> ValidatorFormat<'a> {
+    #[inline(always)]
+    const fn id(&self) -> u8 {
+        match self {
+            Self::Nbt(_) => 0,
+            Self::Snbt(_) => 1,
+        }
+    }
+
+    const fn to_byte(left: Self, right: Self) -> u8 {
+        (left.id()) << 4 | (right.id()) & 15
+    }
+
+    const fn as_bytes(self) -> &'a [u8] {
+        match self {
+            Self::Nbt(x) => x,
+            Self::Snbt(x) => x.as_bytes(),
+        }
+    }
+}
+impl From<ValidatorFormatDiscriminants> for ValidatorFormat<'static> {
+    fn from(value: ValidatorFormatDiscriminants) -> Self {
+        use ValidatorFormatDiscriminants::*;
+        match value {
+            Nbt => Self::Nbt(Default::default()),
+            Snbt => Self::Snbt(Default::default()),
+        }
+    }
+}
 
 pub trait Validator {
     type Error;
@@ -10,26 +47,25 @@ pub trait Validator {
     fn nbt_to_snbt(&self, nbt: &[u8]) -> Result<String, Self::Error>;
 
     fn snbt_to_nbt(&self, snbt: &str) -> Result<Vec<u8>, Self::Error>;
-}
 
-#[repr(u8)]
-enum NbtcpFormats {
-    Nbt = 0,
-    Snbt = 1,
-}
-impl NbtcpFormats {
-    const fn to_byte(from: NbtcpFormats, to: NbtcpFormats) -> u8 {
-        (from as u8) << 4 | (to as u8) & 15
-    }
+    fn is_equal(&self, left: ValidatorFormat, right: ValidatorFormat) -> Result<bool, Self::Error>;
 }
 
 pub struct Nbtcp {
     port: u16,
 }
 impl Nbtcp {
+    const DEFAULT_PORT: u16 = 8000;
+
     pub fn create_new() -> Result<Self, Box<dyn Error>> {
         Ok(Self {
-            port: 8000, /*env::var("ROSETTA_VALIDATOR_PORT")?.parse()?*/
+            port: {
+                match env::var("ROSETTA_VALIDATOR_PORT") {
+                    Ok(s) => s.parse()?,
+                    Err(VarError::NotPresent) => Self::DEFAULT_PORT,
+                    Err(e) => Err(e)?,
+                }
+            },
         })
     }
 
@@ -42,15 +78,20 @@ impl Nbtcp {
         )
     }
 
+    const ACTION_CONVERT: u8 = 0x00;
+    const ACTION_COMPARE: u8 = 0x01;
+
     fn send_conversion_request(
         &self,
-        data: &[u8],
-        source: NbtcpFormats,
-        target: NbtcpFormats,
+        source: ValidatorFormat,
+        target: ValidatorFormatDiscriminants,
     ) -> Result<impl Read, IoError> {
         let mut sock = self.open_socket()?;
-        sock.write_all(&[NbtcpFormats::to_byte(source, target)])?;
-        sock.write_all(data)?;
+        sock.write_all(&[
+            Self::ACTION_CONVERT,
+            ValidatorFormat::to_byte(source, target.into()),
+        ])?;
+        sock.write_all(source.as_bytes())?;
         Ok(sock)
     }
 }
@@ -58,18 +99,39 @@ impl Validator for Nbtcp {
     type Error = IoError;
 
     fn nbt_to_snbt(&self, nbt: &[u8]) -> Result<String, Self::Error> {
-        self.send_conversion_request(nbt, NbtcpFormats::Nbt, NbtcpFormats::Snbt)
-            .and_then(|mut recv| {
-                let mut s = String::new();
-                recv.read_to_string(&mut s).map(|_| s)
-            })
+        self.send_conversion_request(
+            ValidatorFormat::Nbt(nbt),
+            ValidatorFormatDiscriminants::Snbt,
+        )
+        .and_then(|mut recv| {
+            let mut s = String::new();
+            recv.read_to_string(&mut s).map(|_| s)
+        })
     }
 
     fn snbt_to_nbt(&self, snbt: &str) -> Result<Vec<u8>, Self::Error> {
-        self.send_conversion_request(snbt.as_bytes(), NbtcpFormats::Snbt, NbtcpFormats::Nbt)
-            .and_then(|mut recv| {
-                let mut b = Vec::new();
-                recv.read_to_end(&mut b).map(|_| b)
-            })
+        self.send_conversion_request(
+            ValidatorFormat::Snbt(snbt),
+            ValidatorFormatDiscriminants::Nbt,
+        )
+        .and_then(|mut recv| {
+            let mut b = Vec::new();
+            recv.read_to_end(&mut b).map(|_| b)
+        })
+    }
+
+    fn is_equal(&self, left: ValidatorFormat, right: ValidatorFormat) -> Result<bool, Self::Error> {
+        let mut sock = self.open_socket()?;
+        sock.write_all(&[Self::ACTION_COMPARE, ValidatorFormat::to_byte(left, right)])?;
+        let left_bytes = left.as_bytes();
+        let right_bytes = right.as_bytes();
+        sock.write_all(&left_bytes.len().to_be_bytes())?;
+        sock.write_all(&right_bytes.len().to_be_bytes())?;
+        sock.write_all(left_bytes)?;
+        sock.write_all(right_bytes)?;
+
+        let mut response: u8 = 0xff;
+        sock.read_exact(array::from_mut(&mut response))?;
+        Ok(response != 0)
     }
 }
