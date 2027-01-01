@@ -92,9 +92,7 @@ impl Nbtcp {
             ValidatorFormat::to_byte(source, target.into()),
         ])?;
         let data = source.as_bytes();
-        sock.write_all(
-            &Self::try_len(data)?
-        )?;
+        sock.write_all(&Self::try_len(data)?)?;
         sock.write_all(source.as_bytes())?;
         Ok(sock)
     }

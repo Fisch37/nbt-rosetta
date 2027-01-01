@@ -14,7 +14,11 @@ use derive_more::{Display, Error};
 use rayon::prelude::*;
 
 use crate::{
-    runtime_exec::{Runtime, TestRunError}, scoring::{TestRun, TestScore}, tests::TestGroup, utils::{ParallelIteratorExtension, StrFormatHelper}, validator::{Nbtcp, Validator},
+    runtime_exec::{Runtime, TestRunError},
+    scoring::{TestRun, TestScore},
+    tests::TestGroup,
+    utils::{ParallelIteratorExtension, StrFormatHelper},
+    validator::{Nbtcp, Validator},
 };
 
 mod communication;
@@ -267,7 +271,8 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
                     //  which would be enough to make the closure valid in that context)
                     res.sort_by_cached_key(|library_res| match library_res {
                         Ok(result) => result.id.clone(),
-                        Err(e) => e.first()
+                        Err(e) => e
+                            .first()
                             .expect("Error reports must always contain an error")
                             .library
                             .clone(),
@@ -287,7 +292,10 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
                                     }
                                     if !single_test_total.get_error_report().is_empty() {
                                         println!("  (Errors)");
-                                        println!("{}", single_test_total.get_error_report().clone_indented(2))
+                                        println!(
+                                            "{}",
+                                            single_test_total.get_error_report().clone_indented(2)
+                                        )
                                     }
                                     // TODO: For higher verbosity there should be a listing of each version's score.
                                 }
