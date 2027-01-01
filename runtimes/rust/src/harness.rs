@@ -13,6 +13,11 @@ use version_compare::Version;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FeatureNotSupported(&'static str);
+impl FeatureNotSupported {
+    pub fn is(error: &crate::Error) -> bool {
+        error.downcast_ref::<Self>().is_some()
+    }
+}
 impl Display for FeatureNotSupported {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "Harness feature \"{}\"is not supported", self.0)
@@ -121,7 +126,7 @@ where
                 let status = match &res {
                     Ok(_) => REPORT_STATUS_OK,
                     Err(e) => {
-                        if e.downcast_ref::<FeatureNotSupported>().is_some() {
+                        if FeatureNotSupported::is(e) {
                             REPORT_STATUS_NOT_SUPPORTED
                         } else {
                             add_error(e);
@@ -144,6 +149,9 @@ where
 
         let nbt_snbt_match = match (&parsed_snbt, &parsed_nbt) {
             (Ok(a), Ok(b)) => call_api!(Ok(a == b)),
+            (Err(e), _) | (_, Err(e)) if FeatureNotSupported::is(e) => {
+                Err(anyhow!(FeatureNotSupported("Cannot compare snbt and nbt because one or both are unsupported")))
+            },
             (_, _) => Err(anyhow!(
                 "Cannot compare snbt and nbt because one or both failed"
             )),
