@@ -1,7 +1,7 @@
 use std::array;
 use std::env::{self, VarError};
 use std::error::Error;
-use std::io::{Error as IoError, Read, Write};
+use std::io::{Error as IoError, ErrorKind as IoErrorKind, Read, Write};
 use std::net::{Ipv4Addr, SocketAddrV4, TcpStream};
 use std::time::Duration;
 
@@ -91,8 +91,18 @@ impl Nbtcp {
             Self::ACTION_CONVERT,
             ValidatorFormat::to_byte(source, target.into()),
         ])?;
+        let data = source.as_bytes();
+        sock.write_all(
+            &Self::try_len(data)?
+        )?;
         sock.write_all(source.as_bytes())?;
         Ok(sock)
+    }
+
+    fn try_len(buf: &[u8]) -> Result<[u8; size_of::<u32>()], IoError> {
+        u32::try_from(buf.len())
+            .map(u32::to_be_bytes)
+            .map_err(|e| IoError::new(IoErrorKind::FileTooLarge, e))
     }
 }
 impl Validator for Nbtcp {
@@ -125,8 +135,8 @@ impl Validator for Nbtcp {
         sock.write_all(&[Self::ACTION_COMPARE, ValidatorFormat::to_byte(left, right)])?;
         let left_bytes = left.as_bytes();
         let right_bytes = right.as_bytes();
-        sock.write_all(&left_bytes.len().to_be_bytes())?;
-        sock.write_all(&right_bytes.len().to_be_bytes())?;
+        sock.write_all(&Self::try_len(left_bytes)?)?;
+        sock.write_all(&Self::try_len(right_bytes)?)?;
         sock.write_all(left_bytes)?;
         sock.write_all(right_bytes)?;
 
