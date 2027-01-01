@@ -14,11 +14,7 @@ use derive_more::{Display, Error};
 use rayon::prelude::*;
 
 use crate::{
-    runtime_exec::{Runtime, TestRunError},
-    scoring::{TestRun, TestScore},
-    tests::TestGroup,
-    utils::ParallelIteratorExtension,
-    validator::{Nbtcp, Validator},
+    runtime_exec::{Runtime, TestRunError}, scoring::{TestRun, TestScore}, tests::TestGroup, utils::{ParallelIteratorExtension, StrFormatHelper}, validator::{Nbtcp, Validator},
 };
 
 mod communication;
@@ -55,6 +51,9 @@ where
         value.into().into()
     }
 }
+
+type LibraryResult = Result<TestRun, Vec<LibraryExecutionError>>;
+type ForEachRuntimeResult = Result<Vec<LibraryResult>, RuntimeExecutionError>;
 
 /// Welcome to the hall of pain!
 /// This function issues all tests passed to it
@@ -106,7 +105,7 @@ fn for_each_runtime<V: Validator + ?Sized>(
     runtime: &Runtime,
     tests: &[TestGroup],
     validator: &V,
-) -> Result<Vec<Result<TestRun, Vec<LibraryExecutionError>>>, RuntimeExecutionError>
+) -> ForEachRuntimeResult
 where
     V: Sync,
     V::Error: Error + Send + Sync + 'static,
@@ -261,32 +260,43 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
         .map(|runtime| for_each_runtime(runtime, &tests, &nbtcp))
         .for_each_linear(|runtime_result| {
             match runtime_result {
-                Ok(res) => {
+                Ok(mut res) => {
+                    // Using owned keys here because rustc is currently not smart enough to merge the lifetimes of two different borrows
+                    // if they are both sub-lifetimes of the same higher-order lifetime that would be valid in that context.
+                    // (TL;DR rustc doesn't realise that result.id.as_str() and e.[...].library.as_str() are both valid for the lifetime of res,
+                    //  which would be enough to make the closure valid in that context)
+                    res.sort_by_cached_key(|library_res| match library_res {
+                        Ok(result) => result.id.clone(),
+                        Err(e) => e.first()
+                            .expect("Error reports must always contain an error")
+                            .library
+                            .clone(),
+                    });
                     for library_res in res {
                         match library_res {
                             Ok(test_results) => {
                                 println!("Test results for {}:", test_results.id);
                                 for (test, results) in test_results.by_test() {
-                                    println!("for {test}:");
+                                    println!("  for {test}:");
                                     let single_test_total = results.get_total();
                                     for (criterium, grade) in single_test_total.get_grades() {
                                         println!(
-                                            "  {criterium}: {}",
+                                            "    {criterium}: {}",
                                             grade.expect("Successful tests must be fully graded")
                                         );
                                     }
                                     if !single_test_total.get_error_report().is_empty() {
-                                        println!("(Errors)");
-                                        println!("{}", single_test_total.get_error_report())
+                                        println!("  (Errors)");
+                                        println!("{}", single_test_total.get_error_report().clone_indented(2))
                                     }
                                     // TODO: For higher verbosity there should be a listing of each version's score.
                                 }
 
                                 for (version, score) in test_results.by_versions() {
-                                    println!("{version}:");
+                                    println!("  {version}:");
                                     for (criterium, grade) in score.get_grades() {
                                         if let Some(grade) = grade {
-                                            println!("  {criterium}: {grade}")
+                                            println!("    {criterium}: {grade}")
                                         }
                                     }
                                 }

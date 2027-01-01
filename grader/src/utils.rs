@@ -8,9 +8,31 @@ use std::{
 use derive_more::{Display, Error};
 use rayon::iter::ParallelIterator;
 
+use crate::SmartStringEager;
+
 #[derive(Debug, Display, Error)]
 #[display("{_0}")]
 pub struct SimpleError(#[error(ignore)] pub String);
+
+pub trait StrFormatHelper {
+    fn clone_indented(&self, level: usize) -> String;
+}
+impl StrFormatHelper for str {
+    fn clone_indented(&self, level: usize) -> String {
+        // Precomputing ident_prefix here does not cause an allocation unless level > 24.
+        // Should that happen, someone clearly went insane anyway so it doesn't really matter.
+        let mut indent_prefix = SmartStringEager::new();
+        for _ in 0..level {
+            indent_prefix.push(' ');
+        }
+        let mut out = String::with_capacity(self.len());
+        for line in self.split_inclusive('\n') {
+            out.push_str(&indent_prefix);
+            out.push_str(line);
+        }
+        out
+    }
+}
 
 pub struct JoinFormatted<'a, I, J>(&'a I, J)
 where
